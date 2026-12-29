@@ -5,6 +5,8 @@ import { DatabaseSync } from "node:sqlite";
 
 const SCHEMA_SQL = `
 PRAGMA journal_mode = WAL;
+PRAGMA synchronous = FULL;
+CREATE TABLE IF NOT EXISTS retired_objects (key TEXT PRIMARY KEY);
 PRAGMA foreign_keys = ON;
 PRAGMA busy_timeout = 5000;
 
@@ -45,7 +47,7 @@ CREATE INDEX IF NOT EXISTS studio_video_views_video_idx ON studio_video_views (v
 
 export class StudioDb {
   constructor(dbPath) {
-    fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+    fs.mkdirSync(path.dirname(dbPath), { recursive: true, mode: 0o700 });
     this.dbPath = dbPath;
     this.db = new DatabaseSync(dbPath);
     this.db.exec(SCHEMA_SQL);
@@ -170,6 +172,29 @@ export class StudioDb {
 
   getByLiveObjectKey(key) {
     return this._stmtGetByLiveObjectKey.get(key, key) ?? null;
+  }
+
+  // Persist cleanup intent atomically with removal of the last reference.
+  retire(keys, mutate) {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const result = mutate();
+      const add = this.db.prepare("INSERT OR IGNORE INTO retired_objects VALUES (?)");
+      for (const key of keys) if (key) add.run(key);
+      this.db.exec("COMMIT");
+      return result;
+    } catch (err) {
+      this.db.exec("ROLLBACK");
+      throw err;
+    }
+  }
+
+  retired() {
+    return this.db.prepare("SELECT key FROM retired_objects").all().map(row => row.key);
+  }
+
+  forget(key) {
+    this.db.prepare("DELETE FROM retired_objects WHERE key = ?").run(key);
   }
 
   setPendingKeys(id, storageKey, posterKey) {

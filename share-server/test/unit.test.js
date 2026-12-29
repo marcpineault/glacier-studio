@@ -56,6 +56,7 @@ describe("config and secret strength", () => {
 
   it("refuses to start CLI process with missing or weak secret", () => {
     const resMissing = spawnSync(process.execPath, [SERVER_ENTRY], {
+      windowsHide: true, cwd: os.tmpdir(),
       env: { PATH: process.env.PATH },
       encoding: "utf8",
       timeout: 5000,
@@ -64,6 +65,7 @@ describe("config and secret strength", () => {
     assert.match(resMissing.stderr, /STUDIO_API_SECRET is required/i);
 
     const resWeak = spawnSync(process.execPath, [SERVER_ENTRY], {
+      windowsHide: true, cwd: os.tmpdir(),
       env: { PATH: process.env.PATH, STUDIO_API_SECRET: "too-short" },
       encoding: "utf8",
       timeout: 5000,
@@ -308,6 +310,63 @@ describe("watch tracker rules", () => {
 });
 
 describe("HTTP server resilience and privacy", () => {
+  it("serializes publication, rejects replay and retries retired files after restart", async t => {
+    const tmp = makeTempDir();
+    const start = () => startServer(loadConfig({
+      STUDIO_API_SECRET: STRONG_SECRET, PORT: "0", DATA_DIR: tmp, HOST: "127.0.0.1",
+    }));
+    let srv = await start();
+    t.after(async () => {
+      await srv.close();
+      fs.rmSync(tmp, { recursive: true, force: true });
+    });
+    const post = (suffix, data = {}) => fetch(srv.url + "/api/studio/videos" + suffix, {
+      method: "POST", headers: { Authorization: "Bearer " + STRONG_SECRET }, body: JSON.stringify(data),
+    });
+    const video = await (await post("", { title: "test", sizeBytes: 3 })).json();
+    const route = "/" + video.id;
+    const complete = () => post(route + "/complete", { sizeBytes: 3 });
+    const upload = url => fetch(url, { method: "PUT", body: "abc" });
+    assert.equal((await upload(video.uploadUrl)).status, 200);
+    assert.equal((await complete()).status, 200);
+    assert.equal((await upload(video.uploadUrl)).status, 409);
+    const old = srv.db.getById(video.id).storage_key;
+    const next = await (await post(route + "/upload-url")).json();
+    assert.equal((await upload(next.uploadUrl)).status, 200);
+    const entered = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const head = srv.storage.headObject.bind(srv.storage);
+    srv.storage.headObject = async key => {
+      entered.resolve();
+      await release.promise;
+      return head(key);
+    };
+    srv.storage.deleteObjects = async () => false;
+    const first = complete();
+    await entered.promise;
+    try {
+      assert.equal((await complete()).status, 409);
+      assert.equal((await post(route + "/upload-url")).status, 409);
+    } finally {
+      release.resolve();
+    }
+    assert.equal((await first).status, 200);
+    assert.ok(srv.db.retired().includes(old));
+    const live = srv.db.getById(video.id).storage_key;
+    assert.notEqual(live, old);
+    const staged = path.join(tmp, "objects", "studio", video.id, ".upload-" + "a".repeat(24) + ".tmp");
+    fs.writeFileSync(staged, "partial");
+    await srv.close();
+    srv = await start();
+    for (let i = 0; i < 100 && srv.db.retired().length; i++) {
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    assert.deepEqual(srv.db.retired(), []);
+    assert.equal(fs.existsSync(staged), false);
+    assert.equal((await srv.storage.headObject(old)).exists, false);
+    assert.equal((await srv.storage.headObject(live)).exists, true);
+  });
+
   it("enforces streaming upload limit and preserves live video when replacement fails", async (t) => {
     const tmp = makeTempDir("studio-http-");
     const cfg = loadConfig({
@@ -409,12 +468,12 @@ describe("HTTP server resilience and privacy", () => {
           resolve(res.statusCode);
         },
       );
-      req.on("error", () => resolve(413));
+      req.on("error", reject);
       req.write(Buffer.alloc(3000, 0x42));
       req.write(Buffer.alloc(3000, 0x42));
       req.end();
     });
-    assert.equal(oversizedStatus, 413);
+    assert.equal(oversizedStatus, 411);
 
     // (b) calling complete with an oversize sizeBytes returns 413, and with a valid sizeBytes returns 409 because pending v2 does not exist
     const oversizeComplete = await fetch(`${srv.url}/api/studio/videos/${created.id}/complete`, {

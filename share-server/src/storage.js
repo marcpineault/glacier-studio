@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
-import { Transform } from "node:stream";
+import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import {
   DEFAULT_EXPIRES_SECONDS,
@@ -80,20 +80,13 @@ export function parseByteRange(rangeHeader, totalSize) {
   return { kind: "range", start, end: Math.min(end, totalSize - 1) };
 }
 
-/**
- * Local disk storage backend.
- * - Streams uploads directly to temporary files on disk with strict byte limits (never buffered in memory).
- * - Atomically renames completed uploads so readers never observe partial files.
- * - Serves video/poster playback with full HTTP Range (206) support for iOS Safari seeking.
- */
-export class DiskStorage {
-  constructor({ dataDir, publicUrl, secret, maxVideoBytes }) {
-    this.driver = "disk";
-    this.objectsRoot = path.resolve(dataDir, "objects");
+// Both backends expose only first-party capabilities. Bucket credentials and
+// presigned URLs never leave this process.
+class SignedStorage {
+  constructor({ publicUrl, secret, maxVideoBytes }) {
     this.publicUrl = publicUrl;
     this.secret = secret;
     this.maxVideoBytes = maxVideoBytes;
-    fs.mkdirSync(this.objectsRoot, { recursive: true });
   }
 
   createPutUrls({ storageKey, posterKey, now = new Date() }) {
@@ -147,6 +140,151 @@ export class DiskStorage {
     });
   }
 
+  /** Stream a signed PUT upload to the backend, enforcing byte limit without buffering in memory. */
+  async handleUpload(req, res, key, searchParams, withUpload) {
+    const check = verifyDiskUploadSignature({
+      key,
+      maxBytesRaw: searchParams.get("max"),
+      expRaw: searchParams.get("exp"),
+      sig: searchParams.get("sig"),
+      secret: this.secret,
+    });
+    if (!check.ok) {
+      res.writeHead(403, { ...PRIVATE_HEADERS, "Content-Type": "application/json; charset=utf-8" });
+      res.end(JSON.stringify({ error: "Invalid or expired upload link." }));
+      return;
+    }
+
+    const effectiveMax = Math.min(
+      check.maxBytes,
+      key.endsWith(".jpg") ? MAX_POSTER_BYTES : this.maxVideoBytes,
+    );
+
+    const declaredLenRaw = req.headers["content-length"];
+    if (declaredLenRaw !== undefined) {
+      const declaredLen = Number(declaredLenRaw);
+      if (!Number.isSafeInteger(declaredLen) || declaredLen < 0) {
+        res.writeHead(400, { ...PRIVATE_HEADERS, "Content-Type": "application/json; charset=utf-8" });
+        res.end(JSON.stringify({ error: "Invalid Content-Length header." }));
+        return;
+      }
+      if (declaredLen > effectiveMax) {
+        res.writeHead(413, {
+          ...PRIVATE_HEADERS,
+          "Content-Type": "application/json; charset=utf-8",
+          Connection: "close",
+        });
+        res.end(JSON.stringify({ error: "Upload exceeds maximum allowed size." }));
+        req.resume();
+        return;
+      }
+    }
+
+    if (!Number(declaredLenRaw)) {
+      res.writeHead(declaredLenRaw === undefined ? 411 : 400, { ...PRIVATE_HEADERS, Connection: "close" });
+      res.end();
+      return;
+    }
+    await withUpload(() => this.writeUpload(req, res, key, Number(declaredLenRaw)));
+  }
+
+  /** Serve a signed GET/HEAD media file with full HTTP Range (206) support for iOS Safari. */
+  async handleMedia(req, res, key, searchParams, checkPlayable) {
+    const check = verifyDiskMediaSignature({
+      key,
+      expRaw: searchParams.get("exp"),
+      sig: searchParams.get("sig"),
+      secret: this.secret,
+    });
+    if (!check.ok || !checkPlayable(key)) {
+      res.writeHead(404, { ...PRIVATE_HEADERS, "Content-Length": "0" });
+      res.end();
+      return;
+    }
+
+    const info = await this.headObject(key);
+    if (!info.exists || !Number.isSafeInteger(info.contentLength) || !checkPlayable(key)) {
+      res.writeHead(info.error ? 502 : 404, PRIVATE_HEADERS);
+      res.end();
+      return;
+    }
+    const total = info.contentLength;
+    const contentType = key.endsWith(".jpg") ? "image/jpeg" : "video/mp4";
+    const parsedRange = parseByteRange(req.method === "HEAD" ? null : req.headers.range, total);
+
+    if (parsedRange.kind === "invalid") {
+      res.writeHead(416, {
+        ...PRIVATE_HEADERS,
+        "Content-Range": `bytes */${total}`,
+        "Content-Length": "0",
+      });
+      res.end();
+      return;
+    }
+
+    const isPartial = parsedRange.kind === "range";
+    const start = isPartial ? parsedRange.start : 0;
+    const end = isPartial ? parsedRange.end : Math.max(0, total - 1);
+    const contentLength = total === 0 ? 0 : end - start + 1;
+
+    const headers = {
+      ...PRIVATE_HEADERS,
+      "Content-Type": contentType,
+      "Accept-Ranges": "bytes",
+      "Content-Length": String(contentLength),
+    };
+    if (isPartial) {
+      headers["Content-Range"] = `bytes ${start}-${end}/${total}`;
+    }
+
+    if (req.method === "HEAD" || contentLength === 0) {
+      res.writeHead(200, headers);
+      res.end();
+      return;
+    }
+
+    const stream = await this.openMedia(key, start, end, isPartial, total);
+    if (res.destroyed || !checkPlayable(key)) {
+      stream.destroy();
+      if (!res.destroyed) res.writeHead(404, PRIVATE_HEADERS).end();
+      return;
+    }
+    res.writeHead(isPartial ? 206 : 200, headers);
+    await pipeline(stream, res);
+  }
+}
+
+/**
+ * Local disk storage backend.
+ * - Streams uploads directly to temporary files on disk with strict byte limits (never buffered in memory).
+ * - Atomically renames completed uploads so readers never observe partial files.
+ * - Serves video/poster playback with full HTTP Range (206) support for iOS Safari seeking.
+ */
+export class DiskStorage extends SignedStorage {
+  constructor(options) {
+    super(options);
+    const { dataDir } = options;
+    this.driver = "disk";
+    this.reservedBytes = 0;
+    this.objectsRoot = path.resolve(dataDir, "objects");
+    fs.mkdirSync(this.objectsRoot, { recursive: true, mode: 0o700 });
+    // Single writer. Only remove our own interrupted staging files.
+    const root = path.join(this.objectsRoot, "studio");
+    if (fs.existsSync(root)) {
+      for (const dir of fs.readdirSync(root, { withFileTypes: true })) {
+        if (!dir.isDirectory() || !/^[a-f0-9-]{36}$/.test(dir.name)) continue;
+        const folder = path.join(root, dir.name);
+        for (const name of fs.readdirSync(folder)) {
+          if (/^\.upload-[a-f0-9]{24}\.tmp$/.test(name)) fs.unlinkSync(path.join(folder, name));
+        }
+      }
+    }
+  }
+
+  openMedia(key, start, end) {
+    return fs.createReadStream(resolveSafeObjectPath(this.objectsRoot, key), { start, end });
+  }
+
   async headObject(key) {
     let filePath;
     try {
@@ -192,46 +330,21 @@ export class DiskStorage {
     return allOk;
   }
 
-  /** Stream a signed PUT upload directly to disk, enforcing byte limit without buffering in memory. */
-  async handleUpload(req, res, key, searchParams) {
-    const check = verifyDiskUploadSignature({
-      key,
-      maxBytesRaw: searchParams.get("max"),
-      expRaw: searchParams.get("exp"),
-      sig: searchParams.get("sig"),
-      secret: this.secret,
-    });
-    if (!check.ok) {
-      res.writeHead(403, { ...PRIVATE_HEADERS, "Content-Type": "application/json; charset=utf-8" });
-      res.end(JSON.stringify({ error: "Invalid or expired upload link." }));
+  async writeUpload(req, res, key, effectiveMax) {
+    const { bavail, bsize } = await fsp.statfs(this.objectsRoot);
+    if (bavail * bsize < this.reservedBytes + effectiveMax + 64 * 1024 * 1024) {
+      res.writeHead(507, { ...PRIVATE_HEADERS, Connection: "close" }).end();
       return;
     }
-
-    const effectiveMax = Math.min(
-      check.maxBytes,
-      key.endsWith(".jpg") ? MAX_POSTER_BYTES : this.maxVideoBytes,
-    );
-
-    const declaredLenRaw = req.headers["content-length"];
-    if (declaredLenRaw !== undefined) {
-      const declaredLen = Number(declaredLenRaw);
-      if (!Number.isSafeInteger(declaredLen) || declaredLen < 0) {
-        res.writeHead(400, { ...PRIVATE_HEADERS, "Content-Type": "application/json; charset=utf-8" });
-        res.end(JSON.stringify({ error: "Invalid Content-Length header." }));
-        return;
-      }
-      if (declaredLen > effectiveMax) {
-        res.writeHead(413, {
-          ...PRIVATE_HEADERS,
-          "Content-Type": "application/json; charset=utf-8",
-          Connection: "close",
-        });
-        res.end(JSON.stringify({ error: "Upload exceeds maximum allowed size." }));
-        req.resume();
-        return;
-      }
+    this.reservedBytes += effectiveMax;
+    try {
+      await this.stageUpload(req, res, key, effectiveMax);
+    } finally {
+      this.reservedBytes -= effectiveMax;
     }
+  }
 
+  async stageUpload(req, res, key, effectiveMax) {
     let destPath;
     try {
       destPath = resolveSafeObjectPath(this.objectsRoot, key);
@@ -262,21 +375,23 @@ export class DiskStorage {
       },
     });
 
-    const outStream = fs.createWriteStream(tmpPath, { flags: "wx" });
+    const outStream = fs.createWriteStream(tmpPath, { flags: "wx", mode: 0o600 });
 
     try {
       await pipeline(req, limiter, outStream);
       if (req.aborted || !req.complete) {
         throw Object.assign(new Error("UPLOAD_ABORTED"), { code: "UPLOAD_ABORTED" });
       }
-      if (declaredLenRaw !== undefined && received !== Number(declaredLenRaw)) {
+      if (received !== effectiveMax) {
         throw Object.assign(new Error("UPLOAD_INCOMPLETE"), { code: "UPLOAD_INCOMPLETE" });
       }
       await fsp.rename(tmpPath, destPath);
       res.writeHead(200, { ...PRIVATE_HEADERS, "Content-Length": "0" });
       res.end();
     } catch (err) {
-      await fsp.unlink(tmpPath).catch(() => {});
+      await fsp.unlink(tmpPath).catch((error) => {
+        if (error.code !== "ENOENT") console.error("[studio-share] Temporary file cleanup needs restart.");
+      });
       if (res.writableEnded || res.destroyed) return;
       if (tooLarge || err?.code === "UPLOAD_TOO_LARGE") {
         res.writeHead(413, {
@@ -296,99 +411,40 @@ export class DiskStorage {
     }
   }
 
-  /** Serve a signed GET/HEAD media file with full HTTP Range (206) support for iOS Safari. */
-  async handleMedia(req, res, key, searchParams, checkPlayable) {
-    const check = verifyDiskMediaSignature({
-      key,
-      expRaw: searchParams.get("exp"),
-      sig: searchParams.get("sig"),
-      secret: this.secret,
-    });
-    if (!check.ok || !checkPlayable(key)) {
-      res.writeHead(404, { ...PRIVATE_HEADERS, "Content-Length": "0" });
-      res.end();
-      return;
-    }
-
-    let filePath;
-    try {
-      filePath = resolveSafeObjectPath(this.objectsRoot, key);
-    } catch {
-      res.writeHead(404, { ...PRIVATE_HEADERS, "Content-Length": "0" });
-      res.end();
-      return;
-    }
-
-    let stat;
-    try {
-      stat = await fsp.stat(filePath);
-      if (!stat.isFile()) {
-        res.writeHead(404, { ...PRIVATE_HEADERS, "Content-Length": "0" });
-        res.end();
-        return;
-      }
-    } catch {
-      res.writeHead(404, { ...PRIVATE_HEADERS, "Content-Length": "0" });
-      res.end();
-      return;
-    }
-
-    const total = stat.size;
-    const contentType = key.endsWith(".jpg") ? "image/jpeg" : "video/mp4";
-    const parsedRange = parseByteRange(req.headers.range, total);
-
-    if (parsedRange.kind === "invalid") {
-      res.writeHead(416, {
-        ...PRIVATE_HEADERS,
-        "Content-Range": `bytes */${total}`,
-        "Content-Length": "0",
-      });
-      res.end();
-      return;
-    }
-
-    const isPartial = parsedRange.kind === "range";
-    const start = isPartial ? parsedRange.start : 0;
-    const end = isPartial ? parsedRange.end : Math.max(0, total - 1);
-    const contentLength = total === 0 ? 0 : end - start + 1;
-
-    const headers = {
-      ...PRIVATE_HEADERS,
-      "Content-Type": contentType,
-      "Accept-Ranges": "bytes",
-      "Content-Length": String(contentLength),
-    };
-    if (isPartial) {
-      headers["Content-Range"] = `bytes ${start}-${end}/${total}`;
-    }
-
-    res.writeHead(isPartial ? 206 : 200, headers);
-    if (req.method === "HEAD" || contentLength === 0) {
-      res.end();
-      return;
-    }
-
-    const readStream = fs.createReadStream(filePath, { start, end });
-    readStream.on("error", () => {
-      if (!res.destroyed) res.destroy();
-    });
-    res.on("close", () => {
-      readStream.destroy();
-    });
-    readStream.pipe(res);
-  }
 }
 
-/**
- * S3-compatible object storage backend (AWS S3, Cloudflare R2, Backblaze B2, MinIO, Wasabi, etc.).
- * Uses zero-dependency AWS SigV4 presigned URLs so large videos upload directly from the recorder
- * to storage and stream directly from storage to the viewer.
- */
-export class S3Storage {
-  constructor(s3Config, fetchFn = fetch) {
+export class S3Storage extends SignedStorage {
+  constructor(options, fetchFn = fetch) {
+    super(options);
     this.driver = "s3";
-    this.config = s3Config;
+    this.config = options.s3;
     this.fetchFn = fetchFn;
+  }
+
+  async writeUpload(req, res, key, length) {
+    const url = presignPutUrl({ ...this._base(DEFAULT_EXPIRES_SECONDS, new Date()), key });
+    const upstream = await this.fetchFn(url, {
+      method: "PUT", body: req, duplex: "half", redirect: "error",
+      headers: { "Content-Length": String(length) },
+      signal: AbortSignal.timeout(2 * 60 * 60_000),
+    });
+    await upstream.body?.cancel();
+    res.writeHead(upstream.ok ? 200 : 502, PRIVATE_HEADERS).end();
+  }
+
+  async openMedia(key, start, end, partial, total) {
+    const url = presignGetUrl({ ...this._base(SHORT_OP_EXPIRES_SECONDS, new Date()), key });
+    const upstream = await this.fetchFn(url, {
+      redirect: "error",
+      headers: { "Accept-Encoding": "identity", ...(partial ? { Range: `bytes=${start}-${end}` } : {}) },
+    });
+    if (upstream.status !== (partial ? 206 : 200) ||
+        upstream.headers.get("content-length") !== String(end - start + 1) ||
+        (partial && upstream.headers.get("content-range") !== `bytes ${start}-${end}/${total}`)) {
+      await upstream.body?.cancel();
+      throw new Error("Unexpected storage response");
+    }
+    return Readable.fromWeb(upstream.body);
   }
 
   _base(expiresIn, now) {
@@ -404,34 +460,13 @@ export class S3Storage {
     };
   }
 
-  createPutUrls({ storageKey, posterKey, now = new Date() }) {
-    const base = this._base(DEFAULT_EXPIRES_SECONDS, now);
-    return {
-      uploadUrl: presignPutUrl({ ...base, key: storageKey }),
-      posterUploadUrl: presignPutUrl({ ...base, key: posterKey }),
-    };
-  }
-
-  createGetUrls({ storageKey, posterKey, expiresIn = DEFAULT_EXPIRES_SECONDS, now = new Date() }) {
-    const base = this._base(expiresIn, now);
-    return {
-      src: presignGetUrl({ ...base, key: storageKey }),
-      poster: posterKey ? presignGetUrl({ ...base, key: posterKey }) : null,
-    };
-  }
-
-  createPosterUrl({ posterKey, expiresIn = DEFAULT_EXPIRES_SECONDS, now = new Date() }) {
-    if (!posterKey) return null;
-    return presignGetUrl({ ...this._base(expiresIn, now), key: posterKey });
-  }
-
   async headObject(key) {
     try {
       const url = presignHeadUrl({
         ...this._base(SHORT_OP_EXPIRES_SECONDS, new Date()),
         key,
       });
-      const res = await this.fetchFn(url, { method: "HEAD", cache: "no-store" });
+      const res = await this.fetchFn(url, { method: "HEAD", redirect: "error", signal: AbortSignal.timeout(15000) });
       if (res.status === 404) return { exists: false, status: 404 };
       if (!res.ok) return { exists: false, status: res.status };
       const raw = res.headers.get("content-length");
@@ -452,7 +487,8 @@ export class S3Storage {
           ...this._base(SHORT_OP_EXPIRES_SECONDS, new Date()),
           key,
         });
-        const res = await this.fetchFn(url, { method: "DELETE", cache: "no-store" });
+        const res = await this.fetchFn(url, { method: "DELETE", redirect: "error", signal: AbortSignal.timeout(15000) });
+        await res.body?.cancel();
         if (res.status !== 200 && res.status !== 204 && res.status !== 404) {
           allOk = false;
         }
@@ -463,24 +499,8 @@ export class S3Storage {
     return allOk;
   }
 
-  /** Compute S3 origin for Content-Security-Policy media-src/img-src. */
-  mediaOrigin() {
-    const base = new URL(this.config.endpoint);
-    if (this.config.urlStyle === "virtual") {
-      return `${base.protocol}//${this.config.bucket}.${base.host}`;
-    }
-    return base.origin;
-  }
 }
 
 export function createStorage(config) {
-  if (config.storageDriver === "s3") {
-    return new S3Storage(config.s3);
-  }
-  return new DiskStorage({
-    dataDir: config.dataDir,
-    publicUrl: config.publicUrl,
-    secret: config.secret,
-    maxVideoBytes: config.maxVideoBytes,
-  });
+  return config.storageDriver === "s3" ? new S3Storage(config) : new DiskStorage(config);
 }

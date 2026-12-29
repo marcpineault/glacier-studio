@@ -13,7 +13,6 @@ import {
   isValidObjectKey,
   PRIVATE_HEADERS,
   RateLimiter,
-  redactLog,
   timingSafeMatch,
 } from "./security.js";
 import { computeGetExpiresIn, createStorage, makeObjectKeys } from "./storage.js";
@@ -122,9 +121,57 @@ export function createApp(config, { storage: customStorage } = {}) {
   const viewerCss = Buffer.from(buildViewerCss(config.branding), "utf8");
   const viewerJs = Buffer.from(VIEWER_JS_SOURCE, "utf8");
   const watchTrackerJs = Buffer.from(WATCH_TRACKER_JS_SOURCE, "utf8");
-  const mediaOrigin = storage.driver === "s3" ? storage.mediaOrigin() : null;
-  const viewerCsp = buildViewerCsp(mediaOrigin);
+  const viewerCsp = buildViewerCsp(null);
   const unavailableHtml = renderUnavailablePage(config.branding);
+
+  // One server process per data directory. Acquire before the first storage
+  // await, including verification, so a stale completion cannot win.
+  const busy = new Set();
+  async function exclusive(id, res, operation) {
+    if (busy.has(id)) return sendEmpty(res, 409, { Connection: "close" });
+    busy.add(id);
+    try {
+      await operation();
+    } finally {
+      busy.delete(id);
+    }
+  }
+
+  const cleaning = new Map();
+  function cleanup(keys) {
+    return Promise.all(keys.filter(Boolean).map(key => {
+      if (!cleaning.has(key)) {
+        const task = Promise.resolve().then(async () => {
+          if (!await storage.deleteObjects([key])) throw new Error();
+          db.forget(key);
+          return true;
+        }).catch(() => {
+          console.error("[studio-share] File cleanup pending. Check storage permissions and capacity.");
+          return false;
+        }).finally(() => cleaning.delete(key));
+        cleaning.set(key, task);
+      }
+      return cleaning.get(key);
+    }));
+  }
+  let stopping = false;
+  let retrying = false;
+  async function retryCleanup() {
+    if (retrying) return;
+    retrying = true;
+    try {
+      for (const key of db.retired()) {
+        if (stopping) break;
+        await cleanup([key]);
+      }
+    } catch {
+      console.error("[studio-share] Cannot read cleanup queue.");
+    } finally {
+      retrying = false;
+    }
+  }
+  void retryCleanup();
+  const timer = setInterval(retryCleanup, 60_000).unref();
 
   function authorizeApi(req) {
     const ip = clientIp(req, config.trustProxy);
@@ -215,8 +262,8 @@ export function createApp(config, { storage: customStorage } = {}) {
       return;
     }
 
-    // Disk storage signed upload endpoint: PUT /api/studio/upload/<videoId>/<file>
-    if (storage.driver === "disk" && pathname.startsWith("/api/studio/upload/")) {
+    // Signed upload endpoint: PUT /api/studio/upload/<videoId>/<file>
+    if (pathname.startsWith("/api/studio/upload/")) {
       if (method !== "PUT") {
         sendJson(res, 405, { error: "Method not allowed." });
         return;
@@ -226,12 +273,22 @@ export function createApp(config, { storage: customStorage } = {}) {
         sendJson(res, 400, { error: "Invalid upload key." });
         return;
       }
-      await storage.handleUpload(req, res, key, parsedUrl.searchParams);
+      const id = key.split("/")[1];
+      await storage.handleUpload(req, res, key, parsedUrl.searchParams, write =>
+        exclusive(id, res, async () => {
+          const row = db.getById(id);
+          const allowed = row?.pending_storage_key
+            ? [row.pending_storage_key, row.pending_poster_key]
+            : row?.status === "uploading" ? [row.storage_key, row.poster_key] : [];
+          if (!allowed.includes(key)) return sendEmpty(res, 409, { Connection: "close" });
+          await write();
+        }));
+
       return;
     }
 
-    // Disk storage signed media endpoint: GET/HEAD /api/studio/media/<videoId>/<file>
-    if (storage.driver === "disk" && pathname.startsWith("/api/studio/media/")) {
+    // Signed media endpoint: GET/HEAD /api/studio/media/<videoId>/<file>
+    if (pathname.startsWith("/api/studio/media/")) {
       if (method !== "GET" && method !== "HEAD") {
         sendEmpty(res, 405);
         return;
@@ -356,12 +413,9 @@ export function createApp(config, { storage: customStorage } = {}) {
         const { storageKey, posterKey } = makeObjectKeys(id);
         const putUrls = storage.createPutUrls({ storageKey, posterKey });
         const prevPending = [row.pending_storage_key, row.pending_poster_key];
-        db.setPendingKeys(id, storageKey, posterKey);
-
-        // Best-effort cleanup of any earlier abandoned pending upload objects.
-        if (prevPending.some(Boolean)) {
-          await storage.deleteObjects(prevPending);
-        }
+        if (busy.has(id)) return sendEmpty(res, 409);
+        db.retire(prevPending, () => db.setPendingKeys(id, storageKey, posterKey));
+        await cleanup(prevPending);
 
         sendJson(res, 200, {
           uploadUrl: putUrls.uploadUrl,
@@ -386,59 +440,57 @@ export function createApp(config, { storage: customStorage } = {}) {
           return;
         }
 
-        const row = db.getById(id);
-        if (!row) {
-          sendJson(res, 404, { error: "Video not found." });
-          return;
-        }
+        return exclusive(id, res, async () => {
+          const row = db.getById(id);
+          if (!row) {
+            sendJson(res, 404, { error: "Video not found." });
+            return;
+          }
 
-        const hasPending = Boolean(row.pending_storage_key);
-        const targetStorageKey = row.pending_storage_key || row.storage_key;
-        const targetPosterKey = hasPending ? row.pending_poster_key ?? null : row.poster_key;
+          const hasPending = Boolean(row.pending_storage_key);
+          const targetStorageKey = row.pending_storage_key || row.storage_key;
+          const targetPosterKey = hasPending ? row.pending_poster_key ?? null : row.poster_key;
 
-        const videoHead = await storage.headObject(targetStorageKey);
-        if (!videoHead.exists) {
-          sendJson(res, 409, { error: "Uploaded video was not found in storage." });
-          return;
-        }
-        if (videoHead.contentLength !== valid.data.sizeBytes) {
-          sendJson(res, 409, { error: "Uploaded video size does not match." });
-          return;
-        }
+          const videoHead = await storage.headObject(targetStorageKey);
+          if (!videoHead.exists) {
+            sendJson(res, 409, { error: "Uploaded video was not found in storage." });
+            return;
+          }
+          if (videoHead.contentLength !== valid.data.sizeBytes) {
+            sendJson(res, 409, { error: "Uploaded video size does not match." });
+            return;
+          }
 
-        let verifiedPosterKey = null;
-        if (targetPosterKey) {
-          const posterHead = await storage.headObject(targetPosterKey);
-          if (posterHead.exists) verifiedPosterKey = targetPosterKey;
-        }
+          let verifiedPosterKey = null;
+          if (targetPosterKey) {
+            const posterHead = await storage.headObject(targetPosterKey);
+            if (!posterHead.exists && posterHead.status !== 404) return sendEmpty(res, 502);
+            if (posterHead.exists) verifiedPosterKey = targetPosterKey;
+          }
 
-        const updated = db.completeVideo({
-          id,
-          storageKey: targetStorageKey,
-          posterKey: verifiedPosterKey,
-          durationMs: valid.data.durationMs,
-          sizeBytes: valid.data.sizeBytes,
-          uploadedAt: new Date().toISOString(),
+          const replaced = [row.storage_key, row.poster_key, row.pending_poster_key]
+            .filter(key => key && key !== targetStorageKey && key !== verifiedPosterKey);
+          const updated = db.retire(replaced, () => db.completeVideo({
+            id,
+            storageKey: targetStorageKey,
+            posterKey: verifiedPosterKey,
+            durationMs: valid.data.durationMs,
+            sizeBytes: valid.data.sizeBytes,
+            uploadedAt: new Date().toISOString(),
+          }));
+
+          await cleanup(replaced);
+
+          sendJson(res, 200, {
+            ok: true,
+            id: row.id,
+            url: `${config.publicUrl}/v/${row.token}`,
+            status: "live",
+            durationMs: toNullableInt(updated?.duration_ms),
+            sizeBytes: toNullableInt(updated?.size_bytes) ?? valid.data.sizeBytes,
+            uploadedAt: toIsoOrNull(updated?.uploaded_at),
+          });
         });
-
-        // Delete replaced old objects ONLY after the new live keys are committed.
-        const replacedKeys = [];
-        if (row.storage_key && row.storage_key !== targetStorageKey) replacedKeys.push(row.storage_key);
-        if (row.poster_key && row.poster_key !== verifiedPosterKey) replacedKeys.push(row.poster_key);
-        if (replacedKeys.length > 0) {
-          await storage.deleteObjects(replacedKeys);
-        }
-
-        sendJson(res, 200, {
-          ok: true,
-          id: row.id,
-          url: `${config.publicUrl}/v/${row.token}`,
-          status: "live",
-          durationMs: toNullableInt(updated?.duration_ms),
-          sizeBytes: toNullableInt(updated?.size_bytes) ?? valid.data.sizeBytes,
-          uploadedAt: toIsoOrNull(updated?.uploaded_at),
-        });
-        return;
       }
 
       if (method === "PATCH") {
@@ -469,18 +521,15 @@ export function createApp(config, { storage: customStorage } = {}) {
           return;
         }
 
-        const deleted = await storage.deleteObjects([
-          row.storage_key,
-          row.poster_key,
-          row.pending_storage_key,
-          row.pending_poster_key,
-        ]);
-        if (!deleted) {
-          sendJson(res, 502, { error: "Could not delete video files from storage." });
+        if (busy.has(id)) return sendEmpty(res, 409);
+        const keys = [row.storage_key, row.poster_key, row.pending_storage_key, row.pending_poster_key];
+        db.retire(keys, () => db.deleteVideo(id));
+        const results = await cleanup(keys);
+        if (results.includes(false)) {
+          sendJson(res, 202, { ok: true, id, cleanupPending: true });
           return;
         }
 
-        db.deleteVideo(id);
         sendJson(res, 200, { ok: true, id });
         return;
       }
@@ -661,9 +710,9 @@ export function createApp(config, { storage: customStorage } = {}) {
   }
 
   const server = http.createServer((req, res) => {
-    handleRequest(req, res).catch((err) => {
-      const msg = redactLog(err?.stack || err?.message || String(err), config.secret);
-      process.stderr.write(`[studio-share] unhandled error: ${msg}\n`);
+    handleRequest(req, res).catch(() => {
+      if (res.destroyed) return;
+      console.error("[studio-share] Request failed.");
       if (!res.headersSent) {
         sendJson(res, 500, { error: "Internal server error." });
       } else if (!res.destroyed) {
@@ -673,7 +722,8 @@ export function createApp(config, { storage: customStorage } = {}) {
   });
 
   // Allow long streaming video uploads without premature timeouts while still bounding header waits.
-  server.requestTimeout = 0;
+  server.requestTimeout = 2 * 60 * 60_000;
+  server.setTimeout(60_000);
   server.headersTimeout = 30_000;
   server.keepAliveTimeout = 65_000;
 
@@ -681,6 +731,9 @@ export function createApp(config, { storage: customStorage } = {}) {
     await new Promise((resolve) => {
       server.close(() => resolve());
     });
+    stopping = true;
+    clearInterval(timer);
+    await Promise.all(cleaning.values());
     db.close();
   }
 
@@ -703,9 +756,7 @@ export async function startServer(config, opts = {}) {
   const localUrl = `http://${boundHost}:${boundPort}`;
   if (config.port === 0 && config.publicUrl === "http://localhost:3000") {
     config.publicUrl = localUrl;
-    if (app.storage.driver === "disk") {
-      app.storage.publicUrl = localUrl;
-    }
+    app.storage.publicUrl = localUrl;
   }
   return { ...app, port: boundPort, url: localUrl };
 }

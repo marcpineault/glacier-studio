@@ -69,7 +69,7 @@ function makeTestVideo(outPath) {
       "+faststart",
       outPath,
     ],
-    { encoding: "utf8", timeout: 60_000 },
+    { windowsHide: true, encoding: "utf8", timeout: 60_000 },
   );
   assert.equal(res.status, 0, `ffmpeg failed: ${res.stderr}`);
   assert.ok(fs.existsSync(outPath) && fs.statSync(outPath).size > 10_000);
@@ -172,8 +172,13 @@ async function runFullLifecycle(t, { driver }) {
   );
 
   const pyProc = spawn("python", [path.join(recCodeDir, "server.py"), "--port", String(recPort)], {
+    windowsHide: true,
     env: {
-      ...process.env,
+      PATH: process.env.PATH,
+      SystemRoot: process.env.SystemRoot,
+      TEMP: tmpRoot, TMP: tmpRoot, HOME: tmpRoot, USERPROFILE: tmpRoot,
+      STUDIO_SITE: shareServer.url,
+      STUDIO_API_SECRET: STRONG_SECRET,
       STUDIO_HOME: recHome,
       STUDIO_DOWNLOADS: recDownloads,
       STUDIO_ENV: recEnvFile,
@@ -358,6 +363,14 @@ async function runFullLifecycle(t, { driver }) {
   }
 
   // 5. Switch off & back on via real recorder
+  const saved = await (await fetch(`${shareServer.url}/api/studio/watch?t=${token}`)).json();
+  for (const media of [saved.src, saved.poster]) {
+    assert.equal(new URL(media).origin, shareServer.url);
+    const head = await fetch(media, { method: "HEAD", headers: { Range: "bytes=0-1" } });
+    assert.equal(head.status, 200);
+    assert.ok(Number(head.headers.get("content-length")) > 2);
+    assert.equal((await fetch(media, { headers: { Range: "bytes=99999999999-" } })).status, 416);
+  }
   const offRes = await fetch(`${recUrl}/api/recordings/${recId}/share/off`, {
     method: "POST",
     headers: recHeaders,
@@ -365,6 +378,10 @@ async function runFullLifecycle(t, { driver }) {
   });
   assert.equal(offRes.status, 200);
 
+  for (const media of [saved.src, saved.poster]) {
+    assert.equal((await fetch(media, { headers: { Range: "bytes=0-1" } })).status, 404);
+    assert.equal((await fetch(media, { method: "HEAD" })).status, 404);
+  }
   const offPage = await fetch(shareUrl);
   assert.equal(offPage.status, 404);
   const offHtml = await offPage.text();
@@ -394,14 +411,8 @@ async function runFullLifecycle(t, { driver }) {
   assert.equal(expHtml, badHtml, "Expired and bad-token pages must be identical");
   assert.equal((await fetch(`${shareServer.url}/api/studio/watch?t=${token}`)).status, 404);
   assert.equal((await fetch(`${shareUrl}/poster.jpg`, { redirect: "manual" })).status, 404);
-  if (driver === "disk") {
-    // Even a previously signed disk media URL is blocked once expired/revoked
-    const signedBefore = shareServer.storage.createGetUrls({
-      storageKey: dbRowV2.storage_key,
-      posterKey: dbRowV2.poster_key,
-    });
-    assert.equal((await fetch(signedBefore.src)).status, 404);
-  }
+  assert.equal((await fetch(saved.src)).status, 404);
+  assert.equal((await fetch(saved.poster)).status, 404);
 
   // 7. Delete via real recorder -> removes online copy & storage files
   const delRes = await fetch(`${recUrl}/api/recordings/${recId}`, {
