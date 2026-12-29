@@ -3,7 +3,7 @@
  * Shared directly between the browser viewer (/assets/watch-tracker.js) and Node unit tests.
  *
  * View-counting rule:
- * A session counts as a view only after 5 seconds of real playback, OR 75% watched, OR reaching the end.
+ * A session counts as a view only after 5 seconds of playback or 75% watched.
  * Once counted, updates are sent at each 25% milestone and at the end.
  */
 
@@ -40,56 +40,27 @@ export function onWatchPause(state, nowMs) {
   accumulate(state, nowMs);
 }
 
-/**
- * Called on `timeupdate`.
- * Returns the percent milestone to report (0, 25, 50, 75, or 100), or null when nothing should be sent yet.
- */
-export function onWatchTimeUpdate(state, { currentTime, duration, paused, seeking, nowMs }) {
-  if (paused || seeking) {
-    accumulate(state, nowMs);
-    return null;
-  }
-
-  if (state.lastTickWallMs !== null) {
-    const delta = nowMs - state.lastTickWallMs;
-    if (delta > 0) {
-      state.playedMs += Math.min(delta, MAX_TICK_DELTA_MS);
-    }
-  }
-  state.lastTickWallMs = nowMs;
-
-  const pct =
-    Number.isFinite(duration) && duration > 0 && Number.isFinite(currentTime)
-      ? Math.min(100, Math.max(0, Math.floor((currentTime / duration) * 100)))
-      : 0;
-  const milestone = Math.floor(pct / 25) * 25;
-
-  if (!state.counted) {
-    if (state.playedMs >= VIEW_THRESHOLD_MS || pct >= VIEW_THRESHOLD_PERCENT) {
-      state.counted = true;
-      state.lastSentPercent = milestone;
-      return milestone;
-    }
-    return null;
-  }
-
-  if (milestone > state.lastSentPercent) {
-    state.lastSentPercent = milestone;
-    return milestone;
-  }
-
-  return null;
-}
-
-/** Called on `ended`. Always counts the session and reports 100 if not yet reported. */
-export function onWatchEnded(state, nowMs) {
+// HTMLMediaElement.played contains the union of played intervals. Seeking
+// changes currentTime but cannot add the skipped interval to this union.
+export function onWatchTimeUpdate(state, video, nowMs) {
   accumulate(state, nowMs);
-  state.counted = true;
-  if (state.lastSentPercent < 100) {
-    state.lastSentPercent = 100;
-    return 100;
+  if (video.seeking) return null;
+  if (!video.paused && !video.ended) state.lastTickWallMs = nowMs;
+
+  const { played, duration } = video;
+  if (!Number.isFinite(duration) || duration <= 0) return null;
+  let seconds = 0;
+  for (let i = 0; i < played.length; i++) seconds += played.end(i) - played.start(i);
+  const pct = Math.min(100, Math.floor(100 * seconds / duration));
+  if (!state.counted) {
+    if (pct < VIEW_THRESHOLD_PERCENT && state.playedMs < VIEW_THRESHOLD_MS) return null;
+    if (seconds <= 0) return null;
+    state.counted = true;
   }
-  return null;
+  const milestone = Math.floor(pct / 25) * 25;
+  if (milestone <= state.lastSentPercent) return null;
+  state.lastSentPercent = milestone;
+  return milestone;
 }
 
 /** Human-friendly duration label (e.g. "42 sec", "3 min 14 sec", "1 hr 5 min"). */

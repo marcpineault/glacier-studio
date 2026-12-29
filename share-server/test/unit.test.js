@@ -29,7 +29,6 @@ import { parseByteRange } from "../src/storage.js";
 import {
   createWatchTracker,
   formatDuration,
-  onWatchEnded,
   onWatchPause,
   onWatchPlaying,
   onWatchTimeUpdate,
@@ -260,49 +259,31 @@ describe("security helpers and Range parsing", () => {
 });
 
 describe("watch tracker rules", () => {
-  it("counts only after 5s of real playback, 75% watched, or ended", () => {
-    // 1. Long video: does not count before 5s, counts at 5s
-    const t1 = createWatchTracker();
-    onWatchPlaying(t1, 1000);
-    assert.equal(
-      onWatchTimeUpdate(t1, { currentTime: 4, duration: 100, paused: false, seeking: false, nowMs: 5000 }),
-      null,
-    );
-    assert.equal(t1.counted, false);
-    // Pause for 20s — must NOT accumulate paused time
-    onWatchPause(t1, 5500);
-    onWatchPlaying(t1, 25_500);
-    // Play 0.6s more -> total 5.1s -> counts at milestone 0
-    assert.equal(
-      onWatchTimeUpdate(t1, { currentTime: 5.1, duration: 100, paused: false, seeking: false, nowMs: 26_100 }),
-      0,
-    );
-    assert.equal(t1.counted, true);
-    // Next milestones at 25, 50, 75, 100
-    assert.equal(
-      onWatchTimeUpdate(t1, { currentTime: 26, duration: 100, paused: false, seeking: false, nowMs: 27_000 }),
-      25,
-    );
-    assert.equal(
-      onWatchTimeUpdate(t1, { currentTime: 30, duration: 100, paused: false, seeking: false, nowMs: 28_000 }),
-      null,
-    );
-    assert.equal(onWatchEnded(t1, 29_000), 100);
-    assert.equal(onWatchEnded(t1, 30_000), null);
+  it("counts played intervals, excluding seeks, paused time and skipped endings", () => {
+    const sample = (state, now, ranges, options = {}) => onWatchTimeUpdate(state, {
+      duration: 100,
+      played: { length: ranges.length, start: i => ranges[i][0], end: i => ranges[i][1] },
+      ...options,
+    }, now);
+    const state = createWatchTracker();
+    onWatchPlaying(state, 0);
+    assert.equal(sample(state, 4000, [[0, 4]]), null);
+    onWatchPause(state, 4000);
+    onWatchPlaying(state, 24000);
+    assert.equal(sample(state, 25000, [[0, 5]]), 0);
+    assert.equal(sample(state, 26000, [[0, 5], [99, 100]], { ended: true }), null);
+    assert.equal(sample(state, 46000, [[0, 25]]), 25);
+    assert.equal(sample(state, 47000, [[0, 26]]), null);
 
-    // 2. Short video: counts at 75% even before 5s
-    const t2 = createWatchTracker();
-    onWatchPlaying(t2, 0);
-    assert.equal(
-      onWatchTimeUpdate(t2, { currentTime: 2.3, duration: 3, paused: false, seeking: false, nowMs: 2300 }),
-      75,
-    );
-    assert.equal(t2.counted, true);
-
-    // 3. Very short clip reaching ended counts immediately
-    const t3 = createWatchTracker();
-    assert.equal(onWatchEnded(t3, 500), 100);
-    assert.equal(t3.counted, true);
+    const skip = createWatchTracker();
+    onWatchPlaying(skip, 0);
+    assert.equal(sample(skip, 100, [], { seeking: true, currentTime: 99 }), null);
+    assert.equal(sample(skip, 1100, [[99, 100]], { ended: true }), null);
+    assert.equal(skip.counted, false);
+    const short = createWatchTracker();
+    assert.equal(sample(short, 2300, [[0, 2.3]], { duration: 3 }), 75);
+    assert.equal(sample(short, 3000, [[0, 3]], { duration: 3, ended: true }), 100);
+    assert.equal(sample(short, 3001, [[0, 3]], { duration: 3, ended: true }), null);
 
     assert.equal(formatDuration(45_000), "45 sec");
     assert.equal(formatDuration(135_000), "2 min 15 sec");

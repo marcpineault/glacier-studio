@@ -2,7 +2,6 @@ import {
   createWatchTracker,
   formatDate,
   formatDuration,
-  onWatchEnded,
   onWatchPause,
   onWatchPlaying,
   onWatchTimeUpdate,
@@ -351,26 +350,14 @@ if (initial) {
     els.video.addEventListener("stalled", () => onWatchPause(state.tracker, Date.now()));
     els.video.addEventListener("seeking", () => onWatchPause(state.tracker, Date.now()));
 
-    els.video.addEventListener("timeupdate", () => {
-      const video = els.video;
-      const milestone = onWatchTimeUpdate(state.tracker, {
-        currentTime: video.currentTime,
-        duration: video.duration,
-        paused: video.paused,
-        seeking: video.seeking,
-        nowMs: Date.now(),
-      });
-      if (milestone !== null) {
-        reportProgress(milestone);
-      }
-    });
-
+    const trackProgress = () => {
+      const milestone = onWatchTimeUpdate(state.tracker, els.video, Date.now());
+      if (milestone !== null) reportProgress(milestone);
+    };
+    els.video.addEventListener("timeupdate", trackProgress);
     els.video.addEventListener("ended", () => {
       state.isPlaying = false;
-      const milestone = onWatchEnded(state.tracker, Date.now());
-      if (milestone !== null) {
-        reportProgress(milestone);
-      }
+      trackProgress();
     });
 
     els.video.addEventListener("error", () => {
