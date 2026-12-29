@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Teleprompter · Studio</title>
+<link rel="icon" href="assets/mark.svg">
+<link rel="stylesheet" href="/api/theme.css">
+<link rel="stylesheet" href="ui/base.css">
+<link rel="stylesheet" href="ui/prompter.css">
+<script src="/api/config.js"></script>
+<script type="module" src="ui/prompter.js"></script>
+</head>
+<body>
+<header class="top" id="top">
+  <a class="brand" href="./"><img data-mark alt=""><span data-app>Studio</span></a>
+  <span class="sep"></span><h1 class="where">Teleprompter</h1>
+</header>
+
+<main id="picker" hidden>
+  <div class="pickhead">
+    <h2>Pick a script</h2>
+    <div class="findbox"><span data-ic="find"></span><input id="find" type="search" placeholder="Find a script" aria-label="Find a script"></div>
+    <button id="new" type="button" class="btn main" data-ic="plus">New script</button>
+  </div>
+  <div id="lists"></div>
+</main>
+
+<main id="editor" hidden>
+  <div class="edhead">
+    <a class="btn quiet" href="prompter.html" data-ic="back">Scripts</a>
+    <span id="edsaid" class="dim" role="status"></span>
+    <button id="eddel" type="button" class="btn danger" data-ic="bin">Delete</button>
+    <button id="eduse" type="button" class="btn main" data-ic="play">Use this script</button>
+  </div>
+  <input id="edtitle" type="text" maxlength="200" placeholder="Title" aria-label="Title">
+  <textarea id="edtext" aria-label="Script" placeholder="Paste or type your script here. It saves by itself.
+
+Leave an empty line between paragraphs. Start a line with # to make it a heading you won't read out loud."></textarea>
+  <p id="edcount" class="dim num"></p>
+</main>
+
+<main id="stage" hidden>
+  <div id="reader" aria-label="Script"><div id="text"></div></div>
+  <div id="cue" aria-hidden="true"></div>
+  <div id="flash" role="status" hidden></div>
+  <div id="self">
+    <video id="cam" autoplay muted playsinline></video>
+    <div id="camsay" hidden></div>
+  </div>
+  <div id="bar">
+    <button id="stopbtn" type="button" class="btn stop inrec" data-ic="stop"><span class="t">Stop</span><span class="key">R</span></button>
+    <span id="clock" class="num inrec" role="timer"><i class="pulse"></i><span id="clockt">0:00</span></span>
+    <a id="toscripts" class="btn quiet out" href="prompter.html" data-ic="back">Scripts</a>
+    <button id="rec" type="button" class="btn main out"><span class="reddot"></span><span class="t">Record</span><span class="key">R</span></button>
+    <button id="roll" type="button" class="btn" data-ic="play"><span class="t">Scroll</span><span class="key">Space</span></button>
+    <button id="redo" type="button" class="btn" data-ic="undo"><span class="t">Redo paragraph</span><span class="key">B</span></button>
+    <span class="grow"></span>
+    <label class="switch" id="voicewrap"><span>Follow my voice <span class="key">V</span></span><input id="voice" type="checkbox"></label>
+    <div class="step" id="speedbox" role="group" aria-label="Speed"><button type="button" class="btn sq quiet" id="slow" aria-label="Slower" data-ic="minus"></button><span class="num"><b id="wpm">140</b> words a min</span><button type="button" class="btn sq quiet" id="fast" aria-label="Faster" data-ic="plus"></button></div>
+    <div class="mic" title="Microphone level"><span data-ic="mic"></span><div class="meter" role="img" aria-label="Microphone level"><i id="lv"></i></div></div>
+    <button id="setbtn" type="button" class="btn sq out" aria-label="Settings" aria-expanded="false" aria-controls="set" data-ic="sliders"></button>
+  </div>
+  <section id="set" aria-label="Settings" hidden>
+    <div class="cols">
+      <div class="stack">
+        <div class="field"><label for="camsel">Camera</label><select id="camsel"></select></div>
+        <div class="field"><label for="micsel">Microphone</label><select id="micsel"></select></div>
+        <div class="field"><label for="blursel">Room behind me</label>
+          <select id="blursel"><option value="lens">Soft blur</option><option value="deep">Strong blur</option><option value="blue">Blue blur</option><option value="off">No blur</option></select></div>
+        <label class="switch"><span>Show me my picture</span><input id="selfon" type="checkbox"></label>
+      </div>
+      <div class="stack">
+        <div class="field"><label for="fs">Text size</label><input id="fs" type="range" min="24" max="84" step="2"></div>
+        <div class="field"><label for="wide">Line length: <span id="widesay"></span></label><input id="wide" type="range" min="4" max="12" step="1"></div>
+        <div><p class="label">Keys</p>
+          <dl class="keys">
+            <dt><span class="key">Space</span></dt><dd>Start or pause the words</dd>
+            <dt><span class="key">↑</span> <span class="key">↓</span></dt><dd>Faster, slower</dd>
+            <dt><span class="key">←</span> <span class="key">→</span></dt><dd>Back or on one line</dd>
+            <dt><span class="key">+</span> <span class="key">−</span></dt><dd>Bigger, smaller text</dd>
+            <dt><span class="key">B</span></dt><dd>Redo this paragraph (Backspace too)</dd>
+            <dt><span class="key">T</span></dt><dd>Back to the top</dd>
+          </dl>
+          <p class="dim">With a clicker: forward starts and pauses the words, back redoes the paragraph.</p></div>
+      </div>
+    </div>
+    <button id="setdone" type="button" class="btn wide">Done</button>
+  </section>
+</main>
+</body>
+</html>

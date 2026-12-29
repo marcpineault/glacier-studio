@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Record my screen · Studio</title>
+<link rel="icon" href="assets/mark.svg">
+<link rel="stylesheet" href="/api/theme.css">
+<link rel="stylesheet" href="ui/base.css">
+<link rel="stylesheet" href="ui/screen.css">
+<script src="/api/config.js"></script>
+<script type="module" src="ui/screen.js"></script>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="./"><img data-mark alt=""><span data-app>Studio</span></a>
+  <span class="sep"></span><h1 class="where">Record my screen</h1>
+</header>
+<main>
+  <section id="stage" aria-label="What people will see">
+    <div id="frame">
+      <canvas id="out" width="1920" height="1080"></canvas>
+      <div id="empty"><span data-ic="screen"></span><p>Your screen goes here.<br>You pick which one after you press Record.</p></div>
+      <div id="mirrorless" hidden><h2>Recording your whole screen</h2><p id="wholeText">Switch to what you want to show. To stop, press Stop sharing in Chrome or come back here.</p></div>
+      <button id="bubble" type="button" aria-label="Your face. Drag it, or use the arrow keys to move it to another corner." hidden></button>
+    </div>
+  </section>
+
+  <aside id="setup" aria-label="Settings">
+    <div class="scroll">
+      <div id="say" hidden></div>
+      <div class="field">
+        <label for="name">Who is it for, or a title</label>
+        <input id="name" type="text" maxlength="120" placeholder="Optional" autocomplete="off">
+      </div>
+      <div class="field">
+        <label for="micsel" data-ic="mic">Microphone</label>
+        <select id="micsel"></select>
+        <div class="meter" role="img" aria-label="Microphone level"><i id="lv"></i></div>
+        <p id="micsay" class="dim">Say something. The bar moves when it hears you.</p>
+      </div>
+      <div class="field">
+        <label class="switch"><span data-ic="camera">Show my face</span><input id="camon" type="checkbox"></label>
+        <select id="camsel" aria-label="Camera"></select>
+      </div>
+      <details class="fold" id="faceopt">
+        <summary data-ic="sliders">Face options</summary>
+        <div class="in">
+          <div class="field"><label for="size">Size</label><input id="size" type="range" min="12" max="40"></div>
+          <label class="switch"><span>Blur the room behind me</span><input id="blur" type="checkbox"></label>
+          <label class="switch"><span>Flip like a mirror</span><input id="mirror" type="checkbox"></label>
+          <p class="dim">Drag your face in the picture to move it.</p>
+        </div>
+      </details>
+      <details class="fold" id="noteopt">
+        <summary data-ic="note">Private notes</summary>
+        <div class="in"><textarea id="notes" rows="6" aria-label="Private notes" placeholder="Share a tab or one window and these notes float beside you. They are never in the video. They close if you share your whole screen."></textarea></div>
+      </details>
+    </div>
+    <div class="go">
+      <button id="rec" type="button" class="btn main big wide"><span class="reddot"></span><span class="t">Record</span><span class="key">R</span></button>
+    </div>
+  </aside>
+
+  <section id="live" aria-label="Recording" hidden>
+    <div class="clockline"><span class="pulse"></span><span id="time" class="num">0:00</span><span id="livesay" role="status"></span></div>
+    <div class="meter" role="img" aria-label="Microphone level"><i id="lv2"></i></div>
+    <div class="acts">
+      <button id="stop" type="button" class="btn stop big" data-ic="stop"><span class="t">Stop</span><span class="key">R</span></button>
+      <button id="pause" type="button" class="btn big" data-ic="pause"><span class="t">Pause</span><span class="key">P</span></button>
+      <button id="again" type="button" class="btn big quiet" data-ic="again"><span class="t">Start over</span></button>
+    </div>
+    <div class="acts" id="sure" hidden>
+      <button id="yes" type="button" class="btn stop big">Start over</button>
+      <button id="no" type="button" class="btn big">Keep going</button>
+    </div>
+  </section>
+</main>
+</body>
+</html>

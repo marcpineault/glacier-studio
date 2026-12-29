@@ -1,0 +1,49 @@
+body { height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+h1.where { font: 400 1rem/1.4 "DM Sans", system-ui, sans-serif; letter-spacing: 0; }
+main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) clamp(320px, 25vw, 460px); gap: clamp(18px, 2vw, 40px); padding: 4px clamp(20px, 2.4vw, 56px) clamp(18px, 2.4vw, 44px); }
+#stage { min-width: 0; min-height: 0; container-type: size; display: grid; place-items: center; }
+#frame { position: relative; aspect-ratio: var(--ar, 1.7778); width: min(100cqw, 100cqh * var(--ar, 1.7778)); border-radius: var(--r); overflow: hidden; background: color-mix(in oklab, var(--base) 70%, #000); box-shadow: 0 0 0 1px var(--line), 0 24px 60px #0005; }
+#out { width: 100%; height: 100%; display: block; }
+#empty { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: .8rem; text-align: center; color: var(--dim); font-size: 1.05rem; pointer-events: none; }
+#empty .ic { width: 52px; height: 52px; stroke-width: 1.3; }
+#mirrorless { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; text-align: center; gap: .6rem; padding: 2rem; background: var(--panel); }
+#mirrorless h2 { font-size: 2rem; } #mirrorless p { max-width: 44ch; color: var(--dim); }
+#bubble { position: absolute; border: 0; background: transparent; border-radius: 50%; cursor: grab; padding: 0; transform: translate(-50%, -50%); touch-action: none; }
+#bubble:active { cursor: grabbing; }
+#bubble:hover { box-shadow: 0 0 0 4px color-mix(in oklab, var(--accent) 45%, transparent); }
+
+#setup { min-height: 0; display: flex; flex-direction: column; background: var(--panel); border-radius: 18px; overflow: hidden; }
+#setup .scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 1.3rem 1.35rem .4rem; display: flex; flex-direction: column; gap: 1.15rem; scrollbar-width: thin; scrollbar-color: var(--raise-2) transparent; }
+#setup .scroll > * { flex: none; }
+#setup .fold + .fold { margin-top: -1.15rem; }
+#setup label[data-ic], #setup .switch > span[data-ic] { display: flex; align-items: center; gap: .5rem; font-weight: 600; }
+#micsay { font-size: .94rem; }
+.go { padding: 1rem 1.35rem 1.35rem; background: var(--panel); }
+.reddot { width: 14px; height: 14px; border-radius: 50%; background: var(--rec-solid); box-shadow: 0 0 0 3px color-mix(in oklab, var(--rec-solid) 28%, transparent); }
+
+/* Recording */
+body.live main { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) auto; }
+body.live #setup { display: none; }
+body.live .brand { pointer-events: none; }
+#live { justify-self: center; width: min(760px, 100%); display: grid; gap: .9rem; padding: 1.1rem 1.35rem; background: var(--panel); border-radius: 18px; }
+.clockline { display: flex; align-items: center; gap: .8rem; min-height: 2.4rem; }
+#time { font-size: 1.9rem; font-weight: 650; line-height: 1; }
+#livesay { margin-left: auto; color: var(--dim); text-align: right; }
+#livesay.warn { color: #ffc56b; font-weight: 600; }
+.pulse { width: 14px; height: 14px; border-radius: 50%; background: var(--rec); animation: pulse 1.6s ease-in-out infinite; }
+body.paused .pulse { background: var(--dim); animation: none; }
+@keyframes pulse { 50% { opacity: .35; } }
+.acts { display: flex; gap: .7rem; } .acts .btn { flex: 1; }
+
+/* The small floating window */
+body.pip { min-height: 0; height: 100vh; display: flex; flex-direction: column; gap: 10px; padding: 12px; overflow: hidden; background: var(--panel); position: relative; font-size: 16px; }
+.p-top { display: flex; gap: 14px; align-items: center; }
+.p-face { width: 92px; height: 92px; border-radius: 50%; border: 3px solid var(--accent); background: var(--raise); flex: none; }
+.p-face.none { display: none; }
+.p-mid { flex: 1; min-width: 0; display: grid; gap: 7px; }
+.p-time { font-size: 30px; font-weight: 650; line-height: 1; color: var(--dim); } .p-time.on { color: var(--ink); }
+.p-say { font-size: 14px; line-height: 1.3; min-height: 2.6em; color: var(--dim); } .p-say.warn { color: #ffc56b; font-weight: 600; }
+.p-row { display: flex; gap: 8px; } .p-row .btn { flex: 1 1 auto; padding: 0 8px; gap: 6px; font-size: 14.5px; white-space: nowrap; }
+.p-nb { min-height: 34px; align-self: flex-start; font-size: 14px; padding: 0 8px; margin: -2px 0 -4px; }
+.p-notes { flex: 1; min-height: 0; overflow: auto; white-space: pre-wrap; font-size: 17px; line-height: 1.45; padding: 10px 12px; border-radius: 10px; background: var(--bg); scrollbar-width: thin; }
+.p-count { position: absolute; inset: 0; display: grid; place-items: center; background: var(--accent); color: var(--on-accent); font: 400 min(60vh, 130px)/1 "DM Serif Display", serif; }

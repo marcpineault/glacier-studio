@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Studio</title>
+<link rel="icon" href="assets/mark.svg">
+<link rel="stylesheet" href="/api/theme.css">
+<link rel="stylesheet" href="ui/base.css">
+<link rel="stylesheet" href="ui/home.css">
+<script src="/api/config.js"></script>
+<script type="module" src="ui/home.js"></script>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="./"><img data-mark alt=""><span data-app>Studio</span></a>
+  <span class="end" id="topend"></span>
+</header>
+
+<main id="home" hidden>
+  <h1 class="sr">Home</h1>
+  <div id="notice"></div>
+  <nav class="two" aria-label="Make a video">
+    <a class="make" href="screen.html">
+      <svg class="art" viewBox="0 0 320 180" aria-hidden="true"><rect class="a1" x="34" y="18" width="252" height="146" rx="12"/><rect class="a2" x="54" y="42" width="120" height="10" rx="5"/><rect class="a3" x="54" y="64" width="176" height="7" rx="3.5"/><rect class="a3" x="54" y="80" width="150" height="7" rx="3.5"/><path class="a4" d="M54 142l34-22 26 12 36-26 30 10"/><circle class="a5" cx="246" cy="126" r="30"/><circle class="a6" cx="246" cy="119" r="9.5"/><path class="a6" d="M227 145a19 19 0 0 1 38 0 29 29 0 0 1-38 0z"/></svg>
+      <span class="words"><span class="serif big">Record my screen</span><span class="dim">Your screen, your face and your voice.<br>Then a link to send.</span></span>
+    </a>
+    <a class="make" href="prompter.html">
+      <svg class="art" viewBox="0 0 320 180" aria-hidden="true"><circle class="a7" cx="160" cy="22" r="9"/><circle class="a8" cx="160" cy="22" r="3.4"/><rect class="a2" x="88" y="50" width="144" height="13" rx="6.5"/><rect class="a9" x="76" y="78" width="168" height="11" rx="5.5" opacity=".62"/><rect class="a9" x="96" y="103" width="128" height="11" rx="5.5" opacity=".42"/><rect class="a9" x="82" y="128" width="156" height="11" rx="5.5" opacity=".26"/><rect class="a9" x="110" y="153" width="100" height="11" rx="5.5" opacity=".14"/></svg>
+      <span class="words"><span class="serif big">Teleprompter</span><span class="dim">Read your script and look at the lens.<br>Then keep the take.</span></span>
+    </a>
+  </nav>
+  <section aria-labelledby="libh">
+    <div class="libhead">
+      <h2 id="libh">Your videos</h2>
+      <div class="findbox" id="findbox" hidden><span data-ic="find"></span><input id="find" type="search" placeholder="Find a video" aria-label="Find a video"></div>
+    </div>
+    <div id="cards" class="cards"></div>
+    <button id="more" type="button" class="btn" hidden>Show all</button>
+  </section>
+  <section id="elsewhere" aria-labelledby="elh" hidden>
+    <div class="libhead"><h2 id="elh">From your other computer</h2></div>
+    <ul id="elist"></ul>
+  </section>
+</main>
+
+<main id="review" hidden></main>
+</body>
+</html>

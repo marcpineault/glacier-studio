@@ -1,0 +1,25 @@
+{
+  "appName": "My Studio",
+  "appId": "studio",
+  "mark": "assets/mark.svg",
+  "icon": "studio.ico",
+  "colors": {
+    "base": "#1B1F2A",
+    "ink": "#F1F3F8",
+    "accent": "#8CB4FF"
+  },
+  "homeFolder": "Studio",
+  "keepFolder": "~/Downloads",
+  "takeFileName": "{title} {time}.mp4",
+  "scriptsFolder": "my-scripts",
+  "scriptsLabel": "Channel scripts",
+  "scriptOrder": [
+    {
+      "id": "raised-beds",
+      "note": "Film first"
+    }
+  ],
+  "shareServer": "https://videos.example.com",
+  "secretFile": "~/.config/studio.env",
+  "bookingLabel": "Book a time with me"
+}
