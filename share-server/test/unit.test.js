@@ -15,6 +15,8 @@ import {
   presignPutUrl,
 } from "../src/s3-presign.js";
 import {
+  clientIp,
+  isSameOrigin,
   hasPathTraversal,
   redactLog,
   resolveSafeObjectPath,
@@ -71,6 +73,19 @@ describe("config and secret strength", () => {
     });
     assert.equal(resWeak.status, 1);
     assert.match(resWeak.stderr, /too short/i);
+  });
+
+  it("uses loopback, validates HTTPS origins and trusts only the nearest proxy", () => {
+    const env = { STUDIO_API_SECRET: STRONG_SECRET };
+    assert.equal(loadConfig(env).host, "127.0.0.1");
+    for (const url of ["http://example.org", "https://example.org/path", "https://example.org/?q=1"]) {
+      assert.throws(() => loadConfig({ ...env, PUBLIC_URL: url }), ConfigError);
+    }
+    const req = { headers: { "x-forwarded-for": "203.0.113.8, 192.0.2.9", origin: "http://example.org" },
+      socket: { remoteAddress: "127.0.0.1" } };
+    assert.equal(clientIp(req, true), "192.0.2.9");
+    assert.equal(clientIp(req, false), "127.0.0.1");
+    assert.equal(isSameOrigin(req, "https://example.org"), false);
   });
 
   it("validates accent color, CTA safety, and S3 config", () => {
@@ -297,6 +312,7 @@ describe("HTTP server resilience and privacy", () => {
       STUDIO_API_SECRET: STRONG_SECRET, PORT: "0", DATA_DIR: tmp, HOST: "127.0.0.1",
     }));
     let srv = await start();
+    await assert.rejects(start(), /locked|busy/i);
     t.after(async () => {
       await srv.close();
       fs.rmSync(tmp, { recursive: true, force: true });

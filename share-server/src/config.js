@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 export const DEFAULT_PORT = 3000;
-export const DEFAULT_HOST = "0.0.0.0";
+export const DEFAULT_HOST = "127.0.0.1";
 export const DEFAULT_ACCENT_COLOR = "#2563EB";
 export const DEFAULT_MAX_VIDEO_MB = 5120; // 5 GiB
 export const MAX_ALLOWED_VIDEO_BYTES = 5 * 1024 * 1024 * 1024; // 5 GiB (S3 single-PUT ceiling)
@@ -115,6 +115,12 @@ function parseHttpUrl(raw, name) {
   }
   if (url.username || url.password) {
     throw new ConfigError(`${name} must not contain embedded credentials.`);
+  }
+  if (url.protocol !== "https:" && !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)) {
+    throw new ConfigError(`${name} requires HTTPS outside loopback.`);
+  }
+  if (name !== "CTA_URL" && url.href !== url.origin + "/") {
+    throw new ConfigError(`${name} must be an origin without a path, query or fragment.`);
   }
   return url.toString().replace(/\/+$/, "");
 }

@@ -4,6 +4,8 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 const SCHEMA_SQL = `
+-- Per-video locks and staging files belong to exactly one server process.
+PRAGMA locking_mode = EXCLUSIVE;
 PRAGMA journal_mode = WAL;
 PRAGMA synchronous = FULL;
 CREATE TABLE IF NOT EXISTS retired_objects (key TEXT PRIMARY KEY);
@@ -46,12 +48,22 @@ CREATE INDEX IF NOT EXISTS studio_video_views_video_idx ON studio_video_views (v
 `;
 
 export class StudioDb {
-  constructor(dbPath) {
+  constructor(dbPath, storageIdentity) {
     fs.mkdirSync(path.dirname(dbPath), { recursive: true, mode: 0o700 });
     this.dbPath = dbPath;
     this.db = new DatabaseSync(dbPath);
-    this.db.exec(SCHEMA_SQL);
-    this._prepare();
+    try {
+      this.db.exec(SCHEMA_SQL);
+      this.db.exec("CREATE TABLE IF NOT EXISTS backend (id INTEGER PRIMARY KEY, location TEXT NOT NULL)");
+      this.db.prepare("INSERT OR IGNORE INTO backend VALUES (1, ?)").run(storageIdentity);
+      if (this.db.prepare("SELECT location FROM backend WHERE id = 1").get().location !== storageIdentity) {
+        throw new Error("Storage location changed. Restore the original settings or use a separate DATA_DIR.");
+      }
+      this._prepare();
+    } catch (error) {
+      this.db.close();
+      throw error;
+    }
   }
 
   _prepare() {
@@ -83,7 +95,6 @@ export class StudioDb {
       LEFT JOIN studio_video_views w ON w.video_id = v.id
       GROUP BY v.id
       ORDER BY v.created_at DESC
-      LIMIT 200
     `);
 
     this._stmtGetById = this.db.prepare(`

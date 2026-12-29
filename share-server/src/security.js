@@ -1,4 +1,5 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { isIP } from "node:net";
 import path from "node:path";
 
 /** Strict storage key format: studio/<uuid>/<32-hex>.(mp4|jpg). Blocks any traversal or weird chars. */
@@ -123,8 +124,9 @@ export function clientIp(req, trustProxy = false) {
   if (trustProxy) {
     const xff = req.headers["x-forwarded-for"];
     if (typeof xff === "string" && xff.trim()) {
-      const first = xff.split(",")[0].trim();
-      if (first) return first;
+      // Only trust the address appended by the one directly connected proxy.
+      const last = xff.split(",").at(-1).trim();
+      if (isIP(last)) return last;
     }
   }
   return req.socket?.remoteAddress || "unknown";
@@ -143,24 +145,11 @@ export function isSameOrigin(req, publicUrl) {
     return secFetchSite === "" || secFetchSite === "same-origin" || secFetchSite === "none";
   }
 
-  let originHost;
   try {
-    originHost = new URL(origin).host.toLowerCase();
+    return new URL(origin).origin === new URL(publicUrl).origin;
   } catch {
     return false;
   }
-
-  const reqHost = String(req.headers.host || "").trim().toLowerCase();
-  if (reqHost && originHost === reqHost) return true;
-
-  if (publicUrl) {
-    try {
-      if (originHost === new URL(publicUrl).host.toLowerCase()) return true;
-    } catch {
-      // ignore
-    }
-  }
-  return false;
 }
 
 /** Bounded in-memory fixed-window rate limiter. */

@@ -115,7 +115,9 @@ async function readJsonBody(req, maxBytes, { optional = false } = {}) {
 
 /** Create the Studio share server instance (without listening yet). */
 export function createApp(config, { storage: customStorage } = {}) {
-  const db = new StudioDb(path.join(config.dataDir, "studio.db"));
+  const location = config.storageDriver === "s3"
+    ? JSON.stringify([config.s3.endpoint, config.s3.bucket]) : "disk";
+  const db = new StudioDb(path.join(config.dataDir, "studio.db"), location);
   const storage = customStorage ?? createStorage(config);
   const limiter = new RateLimiter();
   const viewerCss = Buffer.from(buildViewerCss(config.branding), "utf8");
@@ -776,6 +778,7 @@ if (isMain) {
     throw err;
   }
 
+  process.umask(0o077);
   const running = await startServer(config);
   process.stderr.write(
     `[studio-share] listening on http://${config.host}:${running.port} (public=${config.publicUrl}, storage=${config.storageDriver})\n`,
