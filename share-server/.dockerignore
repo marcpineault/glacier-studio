@@ -1,7 +1,6 @@
-.git
-.env
-data
-test
-*.md
-.DS_Store
-Thumbs.db
+**
+!Dockerfile
+!LICENSE
+!package.json
+!src/
+!src/**

@@ -198,10 +198,7 @@ export function renderViewerPage({ branding, initial }) {
 
           <button id="fullscreen-btn" type="button" class="btn btn-fullscreen">
             <svg aria-hidden="true" viewBox="0 0 24 24">
-              <path d="M8 3H5a2 2 0 0 0-2 2v3" />
-              <path d="M21 8V5a2 2 0 0 0-2-2h-3" />
-              <path d="M3 16v3a2 2 0 0 0 2 2h3" />
-              <path d="M16 21h3a2 2 0 0 0 2-2v-3" />
+              <path d="M3 9V4H9 M15 4H21V9 M21 15V20H15 M9 20H3V15" />
             </svg>
             <span>Full screen</span>
           </button>

@@ -2,10 +2,10 @@ FROM node:24-alpine
 
 WORKDIR /app
 
-COPY --chown=node:node package.json ./
-COPY --chown=node:node src ./src
+COPY package.json LICENSE ./
+COPY src ./src
 
-RUN mkdir -p /data && chown -R node:node /data
+RUN mkdir -p /data && chown node:node /data && chmod 700 /data
 
 USER node
 
