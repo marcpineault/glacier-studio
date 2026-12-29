@@ -1,0 +1,7 @@
+.git
+.env
+data
+test
+*.md
+.DS_Store
+Thumbs.db
