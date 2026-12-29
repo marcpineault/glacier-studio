@@ -363,9 +363,14 @@ async function runFullLifecycle(t, { driver }) {
   }
 
   // 5. Switch off & back on via real recorder
+  assert.equal((await fetch(watchData.src)).status, 404);
   const saved = await (await fetch(`${shareServer.url}/api/studio/watch?t=${token}`)).json();
   for (const media of [saved.src, saved.poster]) {
     assert.equal(new URL(media).origin, shareServer.url);
+    assert.equal((await fetch(new URL(media).origin + new URL(media).pathname)).status, 404);
+    const suffix = await fetch(media, { headers: { Range: "bytes=-2" } });
+    assert.equal(suffix.status, 206);
+    assert.equal((await suffix.arrayBuffer()).byteLength, 2);
     const head = await fetch(media, { method: "HEAD", headers: { Range: "bytes=0-1" } });
     assert.equal(head.status, 200);
     assert.ok(Number(head.headers.get("content-length")) > 2);

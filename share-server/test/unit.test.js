@@ -55,9 +55,11 @@ describe("config and secret strength", () => {
     assert.equal(validateSecret(STRONG_SECRET), STRONG_SECRET);
   });
 
-  it("refuses to start CLI process with missing or weak secret", () => {
+  it("refuses to start CLI process with missing or weak secret", t => {
+    const cwd = makeTempDir();
+    t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
     const resMissing = spawnSync(process.execPath, [SERVER_ENTRY], {
-      windowsHide: true, cwd: os.tmpdir(),
+      windowsHide: true, cwd,
       env: { PATH: process.env.PATH },
       encoding: "utf8",
       timeout: 5000,
@@ -66,7 +68,7 @@ describe("config and secret strength", () => {
     assert.match(resMissing.stderr, /STUDIO_API_SECRET is required/i);
 
     const resWeak = spawnSync(process.execPath, [SERVER_ENTRY], {
-      windowsHide: true, cwd: os.tmpdir(),
+      windowsHide: true, cwd,
       env: { PATH: process.env.PATH, STUDIO_API_SECRET: "too-short" },
       encoding: "utf8",
       timeout: 5000,
@@ -414,6 +416,15 @@ describe("HTTP server resilience and privacy", () => {
     assert.equal(createdRes.status, 201);
     const created = await createdRes.json();
     const token = created.url.split("/v/")[1];
+
+    // Simulate other in-flight writes consuming the remaining free space.
+    srv.storage.reservedBytes = Number.MAX_SAFE_INTEGER;
+    assert.equal((await fetch(created.uploadUrl, { method: "PUT", body: v1Bytes })).status, 507);
+    srv.storage.reservedBytes = 0;
+    assert.equal((await fetch(created.uploadUrl, { method: "PUT", body: Buffer.alloc(4097) })).status, 413);
+    const unsigned = new URL(created.uploadUrl);
+    unsigned.search = "";
+    assert.equal((await fetch(unsigned, { method: "PUT", body: v1Bytes })).status, 403);
 
     const putV1 = await fetch(created.uploadUrl, {
       method: "PUT",
