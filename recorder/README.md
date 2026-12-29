@@ -58,12 +58,13 @@ finished without the file. After a change, restart Studio.
 | `scriptsFolder`, `scriptsLabel`, `scriptOrder` | An extra folder of read-only scripts, its heading, and which come first |
 | `editNote` | One line shown after a take is kept. `{script}` is filled in |
 | `shareServer`, `secretFile`, `shareHelp` | Sharing (below) |
-| `bookingLabel` | Text for an optional button under a shared video. Leave it out to hide the choice |
+| `bookingLabel` | Text for an optional button under a shared video. It adds a switch under **Link settings**, off for each new link. Leave it out to hide the choice |
 | `staticRoot`, `envPrefix` | Serve one more folder at `/`, and accept a second prefix for the variables below |
 
 A script file in `scriptsFolder` is JSON: `{"title": "...", "slides": [{"kicker": "Heading", "say": "Words to read"}]}`.
 
-For tests: `STUDIO_CONFIG`, `STUDIO_HOME`, `STUDIO_DOWNLOADS` (where Keep saves), `STUDIO_ENV`, `STUDIO_PORT`.
+For tests: `STUDIO_CONFIG`, `STUDIO_HOME`, `STUDIO_DOWNLOADS` (where Keep saves), `STUDIO_ENV`, `STUDIO_PORT`, `STUDIO_NO_BROWSER`
+(start without opening a window), `STUDIO_NO_GUI` (no error boxes).
 
 ## Connect a sharing server
 

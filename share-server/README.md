@@ -42,12 +42,13 @@ Use a dedicated hostname, a server with Docker Compose v2 and a host installatio
 
    You should see `{"ok":true,"storage":"disk"}`.
 
-6. **Put HTTPS in front** (see below), then **connect the Glacier Studio recorder** on your computer by putting the same secret and public URL into `~/.config/studio.env` (or whatever `secretFile` your recorder config points to):
+6. **Put HTTPS in front** (see below), then **connect the Glacier Studio recorder** on your computer by putting the same secret into `~/.config/studio.env` (or whatever `secretFile` your recorder config points to):
 
    ```env
-   STUDIO_SITE=https://videos.example.com
    STUDIO_API_SECRET=paste-the-same-secret-here
    ```
+
+   Set `shareServer` to `https://videos.example.com` in `recorder/studio.config.json`.
 
    Restrict the recorder settings file to your account. Restart Glacier Studio, share a disposable clip, seek in it, then switch it off and verify the link fails in a fresh private window before sharing sensitive footage.
 
@@ -61,6 +62,18 @@ cp .env.example .env
 # Edit .env with your STUDIO_API_SECRET and PUBLIC_URL
 node src/server.js
 ```
+
+Start it from inside `share-server/`, because it reads `.env` from the current folder. On Windows, this PowerShell makes `.env` with a new secret and doesn't show it:
+
+```powershell
+$b = New-Object byte[] 32
+[Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b)
+$s = [Convert]::ToBase64String($b)
+$t = (Get-Content .env.example -Raw) -replace '(?m)^STUDIO_API_SECRET=.*$', "STUDIO_API_SECRET=$s"
+[IO.File]::WriteAllText("$PWD\.env", $t)
+```
+
+To try it on one computer, set `PUBLIC_URL=http://127.0.0.1:3000`. Plain HTTP works only on that computer. Use HTTPS for everything else.
 
 Use an unprivileged account and a private local data directory. Follow the same HTTPS steps as above. Run it as a background service with `systemd` on Linux or `launchd` on macOS.
 

@@ -26,6 +26,14 @@ cd glacier-studio/recorder
 
 Then run `pythonw launch.pyw` on Windows or `python3 launch.pyw` on a Mac. The full steps are in [recorder/README.md](recorder/README.md).
 
+## Make it yours with an AI agent
+
+Your name, logo, colours, scripts and booking button are all settings. You don't need to code. Open this folder in your AI coding agent (Claude Code, Codex, Gemini or another) and paste this:
+
+> Read AGENTS.md in this folder and follow it. Set up Studio for my business. Ask me your questions first, in plain words, and suggest an answer for each. Then set it up, test it, and show me how to use it.
+
+[AGENTS.md](AGENTS.md) tells the agent what to ask, which settings to change, what it must not break, and how to test its work.
+
 ## The two parts
 
 | Folder | What it is | Do you need it? |
