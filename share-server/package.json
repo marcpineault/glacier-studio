@@ -1,0 +1,16 @@
+{
+  "name": "glacier-studio-share-server",
+  "version": "1.0.0",
+  "description": "Self-hosted private video share server for Glacier Studio",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test test/unit.test.js test/e2e.test.js",
+    "test:unit": "node --test test/unit.test.js",
+    "test:e2e": "node --test test/e2e.test.js"
+  }
+}
